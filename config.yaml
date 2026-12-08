@@ -1,0 +1,47 @@
+# Zenith · Ertesi gün üretim tahmini — ayarlar
+# Hayrunnisa, İrem ve Yusuf Emre'den gelen parametreler buraya eklenir.
+# Kod bu dosyadan okur; parametre değiştirmek için kod değiştirmeye gerek yok.
+
+site:
+  name: "Demo Fabrika · Gaziantep OSB"
+  latitude: 37.06        # derece, kuzey
+  longitude: 37.38       # derece, doğu
+  utc_offset_hours: 3    # Türkiye, yaz saati uygulaması yok
+
+pv:                      # Hayrunnisa: eğim, yön, panel değişkenleri
+  kwp: 1000              # kurulu DC güç (kWp)
+  ac_limit_kw: 900       # inverter AC sınırı (kW)
+  tilt_deg: 25           # panel eğimi
+  azimuth_deg: 180       # panel yönü (180 = güney)
+  albedo: 0.2            # zemin yansıtma oranı
+  temp_coeff_per_c: -0.0037   # güç sıcaklık katsayısı (1/°C)
+  noct_c: 45             # nominal çalışma hücre sıcaklığı
+  system_losses: 0.14    # kablo, uyumsuzluk, inverter vb. toplam kayıp oranı
+
+consumption:             # İrem: tüketim profili (ilk sürümde vardiya bazlı)
+  base_kw: 120           # makineler dursa da çekilen sabit yük
+  shifts:                # saat aralığı [başlangıç, bitiş) ve vardiya yükü
+    - {start_hour: 0,  end_hour: 8,  kw: 560}
+    - {start_hour: 8,  end_hour: 16, kw: 520}
+    - {start_hour: 16, end_hour: 24, kw: 610}
+  sunday_factor: 0.35    # pazar günü yük oranı
+  holidays: []           # örn. ["2026-05-26", "2026-05-27"] — tatilde yük = base_kw
+  noise_pct: 0.06        # geçmiş tüketimdeki rastgele dalgalanma
+
+model:
+  quantiles: [0.1, 0.5, 0.9]
+  test_start: "2026-06-01"     # bu tarihten sonrası test dönemi
+  max_iter: 300
+  learning_rate: 0.05
+  min_samples_leaf: 40
+  seed: 42
+
+advisor:                 # "yarın üretim yapabilecek mi?" mesajının eşikleri
+  sunny_ratio: 0.70      # tahmin / açık gök enerjisi >= 0.70 → güneşli
+  partly_ratio: 0.40     # 0.40–0.70 → parçalı; altı → kapalı
+  window_frac_of_peak: 0.6     # en iyi pencere: P50 >= tepe değerin %60'ı
+
+demo:                    # gerçek veri gelene kadar sentetik veri
+  start: "2024-01-01"
+  end: "2026-12-08"      # son ölçüm günü; ertesi gün tahmin edilir
+  seed: 7
