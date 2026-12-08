@@ -30,7 +30,9 @@ consumption:             # İrem: tüketim profili (ilk sürümde vardiya bazlı
 
 model:
   quantiles: [0.1, 0.5, 0.9]
-  test_start: "2026-06-01"     # bu tarihten sonrası test dönemi
+  test_start: "2026-06-01"     # bu tarihten sonrası test dönemi (veri dışındaysa test_frac)
+  test_frac: 0.3               # tarih verilmezse son %30 gün test
+  conformal_frac: 0.25         # eğitimin son %25'i P10–P90 kalibrasyonu için (0 = kapalı)
   max_iter: 300
   learning_rate: 0.05
   min_samples_leaf: 40

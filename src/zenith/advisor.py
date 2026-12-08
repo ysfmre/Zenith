@@ -90,8 +90,8 @@ def advise(day_pred: pd.DataFrame, clearsky_kw: pd.Series, load_kw: pd.Series, c
     lines = [f"Yarın ({date_txt}), {sky}. {head}",
              f"Tahmini üretim: {_fmt(e50)} kWh (olası aralık {_fmt(e_low)}–{_fmt(e_high)} kWh)."]
     if win and verdict != "HAYIR":
-        lines.append(f"En verimli saatler {win[0]:%H:%M}–{win[1]:%H:%M}. Bu saatlerde güneş, "
-                     f"tüketiminizin %{win_share:.0f}'ini karşılıyor; ağır yükleri bu aralığa alın.")
+        lines.append(f"En verimli saatler {win[0]:%H:%M}–{win[1]:%H:%M}; bu saatlerde güneşin "
+                     f"tüketimi karşılama oranı %{win_share:.0f}. Ağır yükleri bu aralığa alın.")
     else:
         lines.append("Yükleri kaydırmaya değmez; planlanan çalışma düzeniyle devam edin.")
     if surplus > 1:

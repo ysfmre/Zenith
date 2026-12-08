@@ -62,24 +62,58 @@ def _new_model(q, cfg):
 
 
 class QuantileForecaster:
+    """Kantil modeller + konformal kalibrasyon (CQR).
+
+    Kantil modeller tek başına aralığı genelde fazla dar verir (özellikle mevsim
+    değişince). Eğitim verisinin son `conformal_frac` kadarı kalibrasyona ayrılır:
+    orada aralığın dışında kalma payı ölçülür (açık gök gücüne oranla) ve test
+    sırasında P10/P90 bu payla genişletilir. P50 değişmez.
+    """
+
     def __init__(self, cfg):
         self.cfg = cfg
         self.quantiles = cfg["model"]["quantiles"]
         self.models = {}
+        self.qhat = 0.0
+
+    def _fit_models(self, X):
+        day = (X["elevation"] > 0) & X["power_kw"].notna()
+        return {q: _new_model(q, self.cfg).fit(X.loc[day, FEATURES], X.loc[day, "power_kw"])
+                for q in self.quantiles}
+
+    def _scale(self, X):
+        return X["clearsky_kw"].clip(lower=0.05 * self.cfg["pv"]["kwp"])
 
     def fit(self, X: pd.DataFrame):
-        day = (X["elevation"] > 0) & X["power_kw"].notna()
-        for q in self.quantiles:
-            self.models[q] = _new_model(q, self.cfg).fit(X.loc[day, FEATURES], X.loc[day, "power_kw"])
+        frac = self.cfg["model"].get("conformal_frac", 0)
+        days = X.index.normalize().unique()
+        if frac and len(days) >= 40:
+            cut = days[int(len(days) * (1 - frac))]
+            core, cal = X[X.index < cut], X[X.index >= cut]
+            self.models = self._fit_models(core)
+            p = self._raw_predict(cal)
+            m = (cal["elevation"] > 0) & cal["power_kw"].notna()
+            y = cal["power_kw"]
+            score = (np.maximum(p["p10"] - y, y - p["p90"]) / self._scale(cal))[m]
+            level = self.quantiles[-1] - self.quantiles[0]  # 0.8
+            self.qhat = float(np.quantile(score, min(1.0, level * (1 + 1 / len(score)))))
+        self.models = self._fit_models(X)  # son model: tüm eğitim verisi
         return self
 
-    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+    def _raw_predict(self, X):
         preds = np.column_stack([self.models[q].predict(X[FEATURES]) for q in self.quantiles])
         preds = np.sort(preds, axis=1)  # kantiller çaprazlanmasın: P10 <= P50 <= P90
-        preds = np.clip(preds, 0, self.cfg["pv"]["ac_limit_kw"])
-        preds[X["elevation"].to_numpy() <= 0] = 0.0
-        cols = [f"p{int(q * 100)}" for q in self.quantiles]
+        cols = [f"p{int(round(q * 100))}" for q in self.quantiles]
         return pd.DataFrame(preds, index=X.index, columns=cols)
+
+    def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        p = self._raw_predict(X)
+        if self.qhat > 0:
+            w = self.qhat * self._scale(X)
+            p["p10"], p["p90"] = p["p10"] - w, p["p90"] + w
+        p = p.clip(0, self.cfg["pv"]["ac_limit_kw"])
+        p[X["elevation"].to_numpy() <= 0] = 0.0
+        return p
 
 
 def metrics(y_true, y_pred, kwp, daylight) -> dict:
