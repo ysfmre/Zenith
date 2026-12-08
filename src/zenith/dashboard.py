@@ -89,7 +89,7 @@ tr.best td { font-weight: 650; }
     <h1 id="title"></h1>
     <p id="subtitle"></p>
   </header>
-  <div class="demo" id="demo" hidden>Demo sürümü: veriler sentetiktir (Gaziantep iklimine benzetilmiş). Gerçek tesis verisi bağlandığında aynı panel gerçek değerleri gösterir.</div>
+  <div class="demo" id="demo" hidden></div>
 
   <section class="card" aria-label="Yarın için mesaj">
     <span class="verdict" id="verdict"></span>
@@ -99,12 +99,13 @@ tr.best td { font-weight: 650; }
   <section class="tiles" id="tiles"></section>
 
   <section class="card">
-    <h2>Yarın: üretim ve tüketim, 15 dakikalık</h2>
+    <h2 id="tomorrowTitle">Yarın: üretim ve tüketim, 15 dakikalık</h2>
     <p class="sub">Bant, üretimin %80 olasılıkla düşeceği aralık (P10–P90).</p>
     <div class="legend">
       <span><i class="sw" style="border-color:var(--prod)"></i>Tahmini üretim (P50)</span>
       <span><i class="sw band" style="background:var(--prod)"></i>Olası aralık (P10–P90)</span>
       <span><i class="sw" style="border-color:var(--load)"></i>Planlanan tüketim</span>
+      <span id="actualLegend" hidden><i class="sw dash" style="border-color:var(--model)"></i>Gerçekleşen üretim</span>
     </div>
     <div class="chart-box" id="cTomorrow" role="img" aria-label="Yarın için 15 dakikalık üretim tahmini ve tüketim"></div>
   </section>
@@ -145,8 +146,14 @@ const A = R.advice;
 document.getElementById('title').textContent = R.site;
 const fd = new Date(R.forecast_day + 'T12:00:00');
 document.getElementById('subtitle').textContent =
-  `Tahmin günü: ${fd.toLocaleDateString('tr-TR', {day: 'numeric', month: 'long', year: 'numeric', weekday: 'long'})} · Kurulu güç ${fmt(R.kwp)} kWp`;
-document.getElementById('demo').hidden = R.source !== 'demo';
+  `${R.backtest ? 'Geriye dönük test günü' : 'Tahmin günü'}: ${fd.toLocaleDateString('tr-TR', {day: 'numeric', month: 'long', year: 'numeric', weekday: 'long'})} · Kurulu güç ${fmt(R.kwp)} kWp`;
+const banner = document.getElementById('demo');
+if (R.source === 'demo') { banner.hidden = false;
+  banner.textContent = 'Demo sürümü: veriler sentetiktir (Gaziantep iklimine benzetilmiş). Gerçek tesis verisi bağlandığında aynı panel gerçek değerleri gösterir.'; }
+else if (R.backtest) { banner.hidden = false;
+  banner.textContent = `Gerçek veri (${R.source}), geriye dönük test: model ${R.forecast_day} gününü hiç görmeden tahmin etti; gerçekleşen üretim grafikte. Tüketim varsayımsaldır (tesis gücüne ölçeklenmiş vardiya profili).`; }
+if (R.backtest) { document.getElementById('tomorrowTitle').textContent = 'Tahmin günü: tahmin, gerçekleşen üretim ve tüketim, 15 dakikalık';
+  document.getElementById('actualLegend').hidden = false; }
 
 const icons = {
   EVET: ['--good', 'Yarın üretim var', '<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'],
@@ -160,7 +167,7 @@ v.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg><span st
 document.getElementById('msg').textContent = A.message;
 
 const tiles = [
-  ['Tahmini üretim', `${fmt(A.energy_kwh)} kWh`, `aralık ${fmt(A.energy_low)}–${fmt(A.energy_high)} kWh`],
+  ['Tahmini üretim', `${fmt(A.energy_kwh)} kWh`, `aralık ${fmt(A.energy_low)}–${fmt(A.energy_high)} kWh` + (R.backtest ? ` · gerçekleşen ${fmt(R.backtest_actual_kwh)} kWh` : '')],
   ['Güneşin karşıladığı tüketim', `%${fmt(A.solar_share_pct)}`, `günlük tüketim ${fmt(A.load_kwh)} kWh`],
   ['En verimli saatler', A.window ? `${A.window[0]}–${A.window[1]}` : '—', A.window ? `pencerede güneş payı %${fmt(A.window_share_pct)}` : 'belirgin pencere yok'],
   ['Tüketimi aşan üretim', `${fmt(A.surplus_kwh)} kWh`, 'saatlik mahsuplaşmada düşük değerli'],
@@ -170,7 +177,7 @@ document.getElementById('tiles').innerHTML = tiles.map(([l, val, n]) =>
 
 const m = R.metrics, best = Math.max(...m.map(r => r.skill_pct));
 document.getElementById('metricsSub').textContent =
-  `Test: ${R.test_days} gün · Eğitim: ${R.train_days} gün · P10–P90 aralığı gerçek değerlerin %${fmt(R.coverage_p10_p90)}'ini kapsıyor (hedef %80).`;
+  `Test: ${R.test_days} gün · Eğitim: ${R.train_days} gün · P10–P90 aralığının kapsama oranı %${fmt(R.coverage_p10_p90)} (hedef %80).`;
 document.getElementById('metrics').innerHTML =
   '<tr><th>Model</th><th>MAE (kW)</th><th>RMSE (kW)</th><th>nRMSE (% kWp)</th><th>Beceri (%)</th></tr>' +
   m.map(r => `<tr class="${r.skill_pct === best ? 'best' : ''}"><td>${r.model}</td><td>${fmt(r.MAE_kW, 1)}</td><td>${fmt(r.RMSE_kW, 1)}</td><td>${fmt(r.nRMSE_pct, 1)}</td><td>${fmt(r.skill_pct, 0)}</td></tr>`).join('');
@@ -235,9 +242,9 @@ lineChart(document.getElementById('cTomorrow'), {
   series: [
     {name: 'Tahmini üretim (P50)', data: T.p50, color: '--prod', width: 2.5},
     {name: 'Planlanan tüketim', data: T.load, color: '--load'},
-  ],
+  ].concat(T.actual ? [{name: 'Gerçekleşen üretim', data: T.actual, color: '--model', dash: '5 4'}] : []),
   xTick: t => t.endsWith(':00') && +t.slice(0, 2) % 3 === 0 ? t : '',
-  tipTitle: t => `Yarın ${t}`,
+  tipTitle: t => (R.backtest ? '' : 'Yarın ') + t,
 });
 const Rc = R.recent;
 const dayLabel = t => new Date(t.slice(0, 10) + 'T12:00:00').toLocaleDateString('tr-TR', {day: 'numeric', month: 'short', weekday: 'short'});

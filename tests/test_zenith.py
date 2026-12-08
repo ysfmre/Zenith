@@ -69,3 +69,46 @@ def test_pipeline_end_to_end(cfg, tmp_path):
     assert (fc["p50"] <= cfg["pv"]["ac_limit_kw"]).all()
     skill = {m["model"]: m["skill_pct"] for m in r["metrics"]}
     assert skill["AI (P50)"] > skill["Fizik modeli"]  # AI fizik modelini geçmeli
+
+
+def _fake_pvod(root, days=60):
+    """PVOD biçiminde küçük sahte veri: UTC zaman damgası, MW cinsinden güç."""
+    import numpy as np
+    root.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"Station_ID": "station99", "Capacity": 1000, "Array_Tilt": "South 33°",
+                   "Longitude": 115.0, "Latitude": 38.0}]).to_csv(root / "metadata.csv", index=False)
+    t = pd.date_range("2019-03-01 16:00", periods=days * 96, freq="15min")  # UTC
+    local_h = ((t.hour + 8) % 24) + t.minute / 60
+    sun = np.clip(np.sin((local_h - 6) / 12 * np.pi), 0, None)
+    rng = np.random.default_rng(0)
+    cloud = np.repeat(rng.uniform(0.6, 1.0, days), 96)[: len(t)]
+    pd.DataFrame({
+        "date_time": t.strftime("%Y-%m-%d %H:%M:%S"),
+        "nwp_globalirrad": 900 * sun * cloud, "nwp_temperature": 15.0,
+        "power": 0.8 * sun * cloud,  # MW
+    }).to_csv(root / "station99.csv", index=False)
+
+
+def test_pvod_adapter_converts_time_and_units(cfg, tmp_path):
+    from zenith.pvod import load_station
+    _fake_pvod(tmp_path)
+    df, scfg = load_station(tmp_path, "station99", cfg)
+    assert scfg["pv"]["kwp"] == 1000 and scfg["pv"]["tilt_deg"] == 33
+    assert df.index.tz.utcoffset(None) == pd.Timedelta(hours=8)
+    peak_hour = df.groupby(df.index.hour)["power_kw"].mean().idxmax()
+    assert 11 <= peak_hour <= 13  # UTC değil yerel saat: tepe öğlen
+    assert df["power_kw"].max() == pytest.approx(800, rel=0.05)  # MW → kW
+    assert len(df) % STEPS_PER_DAY == 0  # yalnızca tam günler
+
+
+def test_backtest_mode_and_conformal(cfg, tmp_path):
+    from zenith.pipeline import run_df
+    from zenith.pvod import load_station
+    _fake_pvod(tmp_path / "pvod")
+    df, scfg = load_station(tmp_path / "pvod", "station99", cfg)
+    r = run_df(df, scfg, out_dir=tmp_path / "out")
+    assert r["backtest"] is True
+    assert r["forecast_day"] == str(df.index.normalize().max().date())
+    assert len(r["tomorrow"]["actual"]) == 96
+    fc = pd.read_csv(tmp_path / "out" / "forecast_tomorrow.csv")
+    assert "actual_kw" in fc and (fc["p10"] <= fc["p90"]).all()
